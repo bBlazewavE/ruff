@@ -8,28 +8,71 @@ use ruff_text_size::Ranged;
 use crate::Violation;
 use crate::checkers::ast::Checker;
 
-/// Known dangerous functions/callables in XML modules that perform parsing.
-/// Importing only types (classes used for type annotations) from these modules
-/// is not a security risk — only functions that actually parse XML are dangerous.
+/// Known safe type/class names that can be imported from XML modules without
+/// posing a security risk. These are data types used for type annotations or
+/// exception handling — they don't perform any XML parsing.
+///
+/// Any name NOT in this list will still be flagged (fail-safe for security).
+/// Wildcard imports (`from xml.dom.minidom import *`) are always flagged.
 ///
 /// See: <https://github.com/astral-sh/ruff/issues/14901>
-const XML_DANGEROUS_NAMES: &[&str] = &[
-    // xml.dom.minidom
-    "parse",
-    "parseString",
-    // xml.sax
-    "make_parser",
-    // xml.etree.ElementTree / xml.etree.cElementTree
-    "fromstring",
-    "fromstringlist",
-    "iterparse",
-    "XML",
-    "XMLID",
-    // xml.dom.pulldom (same names)
-    // "parse" and "parseString" already covered above
-    // xml.dom.expatbuilder
-    "ExpatBuilder",
-    "ExpatBuilderNS",
+
+/// Safe type imports from `xml.dom.minidom`.
+const XML_MINIDOM_SAFE_NAMES: &[&str] = &[
+    "Attr",
+    "AttributeList",
+    "CDATASection",
+    "CharacterData",
+    "Childless",
+    "Comment",
+    "DOMImplementation",
+    "DOMImplementationLS",
+    "Document",
+    "DocumentFragment",
+    "DocumentLS",
+    "DocumentType",
+    "Element",
+    "ElementInfo",
+    "EmptyNodeList",
+    "Entity",
+    "Identified",
+    "NamedNodeMap",
+    "Node",
+    "NodeList",
+    "Notation",
+    "ProcessingInstruction",
+    "ReadOnlySequentialNamedNodeMap",
+    "Text",
+    "TypeInfo",
+];
+
+/// Safe type imports from `xml.sax`.
+const XML_SAX_SAFE_NAMES: &[&str] = &[
+    "ContentHandler",
+    "ErrorHandler",
+    "InputSource",
+    "SAXException",
+    "SAXNotRecognizedException",
+    "SAXNotSupportedException",
+    "SAXParseException",
+    "SAXReaderNotAvailable",
+];
+
+/// Safe type imports from `xml.etree.ElementTree` / `xml.etree.cElementTree`.
+const XML_ETREE_SAFE_NAMES: &[&str] = &[
+    "C14NWriterTarget",
+    "Element",
+    "ElementTree",
+    "ParseError",
+    "QName",
+];
+
+/// Safe type imports from `xml.dom.pulldom`.
+const XML_PULLDOM_SAFE_NAMES: &[&str] = &[
+    "DOMEventStream",
+    "ErrorHandler",
+    "PullDOM",
+    "SAX2DOM",
 ];
 
 /// ## What it does
@@ -484,7 +527,7 @@ pub(crate) fn suspicious_imports(checker: &Checker, stmt: &Stmt) {
                     }
                 }
                 "xml.etree.cElementTree" | "xml.etree.ElementTree" => {
-                    if imports_any_dangerous_xml_name(names) {
+                    if imports_any_unsafe_xml_name(names, XML_ETREE_SAFE_NAMES) {
                         checker.report_diagnostic_if_enabled(
                             SuspiciousXmlEtreeImport,
                             identifier.range(),
@@ -502,7 +545,7 @@ pub(crate) fn suspicious_imports(checker: &Checker, stmt: &Stmt) {
                     }
                 }
                 "xml.sax" => {
-                    if imports_any_dangerous_xml_name(names) {
+                    if imports_any_unsafe_xml_name(names, XML_SAX_SAFE_NAMES) {
                         checker.report_diagnostic_if_enabled(
                             SuspiciousXmlSaxImport,
                             identifier.range(),
@@ -535,7 +578,7 @@ pub(crate) fn suspicious_imports(checker: &Checker, stmt: &Stmt) {
                     }
                 }
                 "xml.dom.expatbuilder" => {
-                    if imports_any_dangerous_xml_name(names) {
+                    if imports_any_unsafe_xml_name(names, &[]) {
                         checker.report_diagnostic_if_enabled(
                             SuspiciousXmlExpatImport,
                             identifier.range(),
@@ -543,7 +586,7 @@ pub(crate) fn suspicious_imports(checker: &Checker, stmt: &Stmt) {
                     }
                 }
                 "xml.dom.minidom" => {
-                    if imports_any_dangerous_xml_name(names) {
+                    if imports_any_unsafe_xml_name(names, XML_MINIDOM_SAFE_NAMES) {
                         checker.report_diagnostic_if_enabled(
                             SuspiciousXmlMinidomImport,
                             identifier.range(),
@@ -551,7 +594,7 @@ pub(crate) fn suspicious_imports(checker: &Checker, stmt: &Stmt) {
                     }
                 }
                 "xml.dom.pulldom" => {
-                    if imports_any_dangerous_xml_name(names) {
+                    if imports_any_unsafe_xml_name(names, XML_PULLDOM_SAFE_NAMES) {
                         checker.report_diagnostic_if_enabled(
                             SuspiciousXmlPulldomImport,
                             identifier.range(),
@@ -621,13 +664,14 @@ pub(crate) fn suspicious_imports(checker: &Checker, stmt: &Stmt) {
     }
 }
 
-/// Returns `true` if the import names include any known dangerous XML function,
-/// or if it's a wildcard import (`from xml.dom.minidom import *`).
+/// Returns `true` if any imported name is NOT in the safe allowlist for the given
+/// XML module, or if it's a wildcard import (`from xml.dom.minidom import *`).
 ///
-/// Type-only imports (e.g., `Document`, `Element`) are not dangerous because they
-/// don't invoke any XML parsing — only functions like `parse` and `parseString` do.
-fn imports_any_dangerous_xml_name(names: &[ast::Alias]) -> bool {
+/// This is fail-safe: unknown names are flagged. Only confirmed-safe types
+/// (classes, exceptions) used for type annotations are allowed through.
+fn imports_any_unsafe_xml_name(names: &[ast::Alias], safe_names: &[&str]) -> bool {
     names.iter().any(|name| {
-        name.name.as_str() == "*" || XML_DANGEROUS_NAMES.contains(&name.name.as_str())
+        let imported = name.name.as_str();
+        imported == "*" || !safe_names.contains(&imported)
     })
 }
