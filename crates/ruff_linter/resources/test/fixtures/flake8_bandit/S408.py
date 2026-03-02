@@ -1,2 +1,6 @@
-from xml.dom.minidom import parseString  # S408
-import xml.dom.minidom  # S408
+from xml.dom.minidom import parseString  # S408 (dangerous function)
+import xml.dom.minidom  # S408 (full module import)
+from xml.dom.minidom import Document  # OK (type-only import)
+from xml.dom.minidom import Element  # OK (type-only import)
+from xml.dom.minidom import parse, Document  # S408 (contains dangerous function)
+from xml.dom.minidom import *  # S408 (wildcard import)

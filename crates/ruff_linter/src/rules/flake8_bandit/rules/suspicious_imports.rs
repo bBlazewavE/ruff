@@ -8,6 +8,30 @@ use ruff_text_size::Ranged;
 use crate::Violation;
 use crate::checkers::ast::Checker;
 
+/// Known dangerous functions/callables in XML modules that perform parsing.
+/// Importing only types (classes used for type annotations) from these modules
+/// is not a security risk — only functions that actually parse XML are dangerous.
+///
+/// See: <https://github.com/astral-sh/ruff/issues/14901>
+const XML_DANGEROUS_NAMES: &[&str] = &[
+    // xml.dom.minidom
+    "parse",
+    "parseString",
+    // xml.sax
+    "make_parser",
+    // xml.etree.ElementTree / xml.etree.cElementTree
+    "fromstring",
+    "fromstringlist",
+    "iterparse",
+    "XML",
+    "XMLID",
+    // xml.dom.pulldom (same names)
+    // "parse" and "parseString" already covered above
+    // xml.dom.expatbuilder
+    "ExpatBuilder",
+    "ExpatBuilderNS",
+];
+
 /// ## What it does
 /// Checks for imports of the `telnetlib` module.
 ///
@@ -460,8 +484,12 @@ pub(crate) fn suspicious_imports(checker: &Checker, stmt: &Stmt) {
                     }
                 }
                 "xml.etree.cElementTree" | "xml.etree.ElementTree" => {
-                    checker
-                        .report_diagnostic_if_enabled(SuspiciousXmlEtreeImport, identifier.range());
+                    if imports_any_dangerous_xml_name(names) {
+                        checker.report_diagnostic_if_enabled(
+                            SuspiciousXmlEtreeImport,
+                            identifier.range(),
+                        );
+                    }
                 }
                 "xml" => {
                     for name in names {
@@ -474,8 +502,12 @@ pub(crate) fn suspicious_imports(checker: &Checker, stmt: &Stmt) {
                     }
                 }
                 "xml.sax" => {
-                    checker
-                        .report_diagnostic_if_enabled(SuspiciousXmlSaxImport, identifier.range());
+                    if imports_any_dangerous_xml_name(names) {
+                        checker.report_diagnostic_if_enabled(
+                            SuspiciousXmlSaxImport,
+                            identifier.range(),
+                        );
+                    }
                 }
                 "xml.dom" => {
                     for name in names {
@@ -503,20 +535,28 @@ pub(crate) fn suspicious_imports(checker: &Checker, stmt: &Stmt) {
                     }
                 }
                 "xml.dom.expatbuilder" => {
-                    checker
-                        .report_diagnostic_if_enabled(SuspiciousXmlExpatImport, identifier.range());
+                    if imports_any_dangerous_xml_name(names) {
+                        checker.report_diagnostic_if_enabled(
+                            SuspiciousXmlExpatImport,
+                            identifier.range(),
+                        );
+                    }
                 }
                 "xml.dom.minidom" => {
-                    checker.report_diagnostic_if_enabled(
-                        SuspiciousXmlMinidomImport,
-                        identifier.range(),
-                    );
+                    if imports_any_dangerous_xml_name(names) {
+                        checker.report_diagnostic_if_enabled(
+                            SuspiciousXmlMinidomImport,
+                            identifier.range(),
+                        );
+                    }
                 }
                 "xml.dom.pulldom" => {
-                    checker.report_diagnostic_if_enabled(
-                        SuspiciousXmlPulldomImport,
-                        identifier.range(),
-                    );
+                    if imports_any_dangerous_xml_name(names) {
+                        checker.report_diagnostic_if_enabled(
+                            SuspiciousXmlPulldomImport,
+                            identifier.range(),
+                        );
+                    }
                 }
                 "lxml" => {
                     checker.report_diagnostic_if_enabled(SuspiciousLxmlImport, identifier.range());
@@ -579,4 +619,15 @@ pub(crate) fn suspicious_imports(checker: &Checker, stmt: &Stmt) {
         }
         _ => panic!("Expected Stmt::Import | Stmt::ImportFrom"),
     }
+}
+
+/// Returns `true` if the import names include any known dangerous XML function,
+/// or if it's a wildcard import (`from xml.dom.minidom import *`).
+///
+/// Type-only imports (e.g., `Document`, `Element`) are not dangerous because they
+/// don't invoke any XML parsing — only functions like `parse` and `parseString` do.
+fn imports_any_dangerous_xml_name(names: &[ast::Alias]) -> bool {
+    names.iter().any(|name| {
+        name.name.as_str() == "*" || XML_DANGEROUS_NAMES.contains(&name.name.as_str())
+    })
 }
